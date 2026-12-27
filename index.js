@@ -3,31 +3,15 @@ const fs = require("fs");
 const Jimp = require("jimp");
 const cheerio = require("cheerio");
 
-let ignoreArray = [];
-let addBook = 1;
-let height1 = 0.1 * addBook;
-let width1 = 0.2 * addBook;
-let url;
-let difficulty = "Medium";
-let exam = "jee";
-let subject = "math";
+const width1 = 0.2;
+const height1 = 0.1;
 
-// fs.writeFileSync("data.json", "", (err) => {
-//   if (err) {
-//     console.error("Error emptying the file:", err);
-//     return;
-//   }
-//   console.log("File emptied successfully.");
-// });
-
-// (async () => {
-//   url =
-//     "https://byjus.com/jee/jee-main-2018-question-paper-maths-jan-10-shift-1/";
-//   difficulty = "Medium";
-//   exam = "jee";
-//   subject = "math";
-//   await getData(url,difficulty,exam,subject)  ;
-//   })();
+function optionIndex(answer) {
+  const match = answer.trim().match(/(?:^|[\s:.(])([1-4a-d])\)?[.]?$/i);
+  if (!match) return -1;
+  const value = match[1].toLowerCase();
+  return /[1-4]/.test(value) ? Number(value) - 1 : value.charCodeAt(0) - 97;
+}
 
 async function getData(url1,difficulty1,exam1,subject1) {
   await axios
@@ -36,8 +20,8 @@ async function getData(url1,difficulty1,exam1,subject1) {
       const html = response.data;
       const $ = cheerio.load(html);
       let questionsArray = [];
-      $(".questions").each((index, questionContainer) => {
-        if (!ignoreArray.includes(index + 1)) {
+      $(".questions").each((_, questionContainer) => {
+
           const questionObject = {};
 
           const questionText = $(questionContainer)
@@ -74,122 +58,50 @@ async function getData(url1,difficulty1,exam1,subject1) {
             });
           questionObject.options = optionsArray;
 
-          const answerElement = $(questionContainer)
-            .find(".sub-answer")
-            .find("strong")
-            .text()
-            .trim()
-            .replace(/[^A-Za-z0-9]/gi, "");
-          const correctOptionLabel = answerElement.charAt(
-            answerElement.length - 1
-          );
-
-          if (correctOptionLabel == parseInt(correctOptionLabel)) {
-            questionObject.correctOption = parseInt(correctOptionLabel) - 1;
-          } else {
-            questionObject.correctOption =
-              correctOptionLabel.charCodeAt(0) - "a".charCodeAt(0);
+          const answer = $(questionContainer).find(".sub-answer strong").first().text();
+          questionObject.correctOption = optionIndex(answer);
+          if (questionObject.correctOption >= 0 && optionsArray.length === 4 && questionText) {
+            questionsArray.push({ ...questionObject, url: url1, ...(questionObject.img ? { bookMarkCover: false } : {}) });
           }
-          questionsArray.push(questionObject);
-        }
       });
-      questionsArray.forEach((item) => {
-        if (
-          !isNaN(item.correctOption) &&
-          item.options.length == 4 &&
-          item.questionText != ""
-        ) {
-          let newItem = { ...item, url: url1 };
-          if (item.img) {
-            newItem["bookMarkCover"] = false;
-          }
-          let existingData = [];
-          try {
-            existingData = JSON.parse(fs.readFileSync("data.json"));
-          } catch (error) {
-            console.error(`Error reading file data`);
-          }
-          const updatedData = existingData.concat(newItem);
-          const updatedDataString = JSON.stringify(updatedData, null, 2);
-          fs.writeFileSync("data.json", updatedDataString);
-          console.log("Data appended successfully!");
-          // sendData(item);
-        }
-      });
-          console.log(url1);
-    })
-    .catch((error) => {
-      console.error(`Error fetching data from ${url}: ${error.message}`);
+      if (!questionsArray.length) return;
+      const previous = fs.existsSync("data.json")
+        ? JSON.parse(fs.readFileSync("data.json", "utf8"))
+        : [];
+      if (!Array.isArray(previous)) throw new Error("Expected an array in data.json");
+      fs.writeFileSync("data.json", JSON.stringify([...previous, ...questionsArray], null, 2));
     });
 }
 
-fs.readFile("JeeMath.json", "utf8", (err, data) => {
-  data = JSON.parse(data);
-  data.forEach((item) => {
-    sendData(item);
-  });
-});
-
-
-function sendData(data) {
-  const apiEndpoint = "http://localhost:4040/admin/addMQuestion";
-  const formData = new FormData();
+async function sendData(data) {
+  const form = new FormData();
   if (data.img) {
-    Promise.all([Jimp.read(data.img), Jimp.read("cover.png")])
-      .then((images) => {
-        const inputImage = images[0];
-        const coverImage = images[1];
-
-        const x = inputImage.getWidth() - inputImage.getWidth() * width1;
-        const y = 0;
-
-        const width = inputImage.getWidth() * width1;
-        const height = inputImage.getWidth() * height1;
-
-        coverImage.resize(width, height);
-
-        inputImage.composite(coverImage, x, y);
-
-        inputImage.getBufferAsync(Jimp.MIME_JPEG).then((imageBuffer) => {
-          const blob = new Blob([imageBuffer], { type: Jimp.MIME_JPEG });
-          formData.append("img", blob, "composite.png");
-
-          formData.append("questionText", data.questionText);
-          formData.append("options", JSON.stringify(data.options));
-          formData.append("correctOption", data.correctOption);
-          formData.append("exam", data.exam);
-          formData.append("subject", data.subject);
-          formData.append("difficulty", data.difficulty);
-
-          axios
-            .post(apiEndpoint, formData)
-            .then((response) => {
-              console.log(data);
-              console.log("Image successfully sent to the API:", response.data);
-            })
-            .catch((err) => {
-              console.log(data);
-              console.error("Error:", err.message);
-            });
-        });
-      })
-      .catch((err) => {
-        console.error(err);
-      });
-  } else {
-    formData.append("questionText", data.questionText);
-    formData.append("options", JSON.stringify(data.options));
-    formData.append("correctOption", data.correctOption);
-    formData.append("exam", data.exam);
-    formData.append("subject", data.subject);
-    formData.append("difficulty", data.difficulty);
-    axios
-      .post(apiEndpoint, formData)
-      .then((response) => {
-        console.log("Image successfully sent to the API:", response.data);
-      })
-      .catch((err) => {
-        console.error("Error:", err.message);
-      });
+    const [image, cover] = await Promise.all([Jimp.read(data.img), Jimp.read("cover.png")]);
+    const width = Math.max(1, Math.round(image.getWidth() * width1));
+    const height = Math.max(1, Math.round(image.getWidth() * height1));
+    image.composite(cover.resize(width, height), image.getWidth() - width, 0);
+    const buffer = await image.getBufferAsync(Jimp.MIME_JPEG);
+    form.append("img", new Blob([buffer], { type: Jimp.MIME_JPEG }), "composite.jpg");
   }
+
+  form.append("options", JSON.stringify(data.options));
+  for (const key of ["questionText", "correctOption", "exam", "subject", "difficulty"]) {
+    form.append(key, String(data[key]));
+  }
+  await axios.post("http://localhost:4040/admin/addMQuestion", form, { timeout: 15000 });
+}
+
+async function upload(filename) {
+  const questions = JSON.parse(fs.readFileSync(filename, "utf8"));
+  if (!Array.isArray(questions)) throw new Error("Expected an array of questions");
+  for (const question of questions) await sendData(question);
+  console.log("Uploaded %d questions", questions.length);
+}
+
+module.exports = { optionIndex, getData };
+if (require.main === module) {
+  upload(process.argv[2] || "JeeMath.json").catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }
